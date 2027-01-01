@@ -32,6 +32,20 @@ export function validateLogFile(file, maxSizeMb = 5) {
   return ''
 }
 
+export function secureUploadTransportError(apiUrl, pageUrl) {
+  if (!pageUrl) return ''
+  let target
+  try {
+    target = new URL(apiUrl || pageUrl, pageUrl)
+  } catch {
+    return 'The configured backend URL is invalid.'
+  }
+  const host = target.hostname.toLowerCase()
+  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]' || host === '::1'
+  if (target.protocol !== 'https:' && !loopback) return 'Remote log uploads require HTTPS. The configured backend connection is not encrypted.'
+  return ''
+}
+
 function uploadFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
@@ -93,6 +107,8 @@ async function requestJson(path, options = {}, timeoutMs = 15000) {
 export async function analyzeFile(file, { maxSizeMb = 5, onUploadProgress = () => {}, onUploaded = () => {} } = {}) {
   const validationError = validateLogFile(file, maxSizeMb)
   if (validationError) throw new ApiError(validationError, { code: 'invalid_file' })
+  const transportError = secureUploadTransportError(API_URL, globalThis.window?.location?.href)
+  if (transportError) throw new ApiError(transportError, { code: 'insecure_transport' })
   const upload = await uploadFile(file, onUploadProgress)
   onUploaded(upload)
   const result = await requestJson(`/api/logs/${encodeURIComponent(upload.failure_id)}/analyze`, { method: 'POST' }, 180000)

@@ -1,13 +1,13 @@
 # Project K — CI/CD Pipeline Failure Analyzer
 
-Project K analyzes failed build and test output, identifies likely causes, and suggests practical next steps. Developers can upload a `.txt` or `.log` file in the React dashboard, or connect a GitHub Actions workflow that submits selected command output automatically.
+Project K analyzes failed build and test output, identifies likely causes, and suggests practical next steps. Developers can use the React dashboard or the VS Code extension; both call the same FastAPI analysis backend. GitHub Actions can submit selected command output automatically.
 
 ## Architecture
 
 ```text
-Manual upload ───────────────┐
-                             ├─> FastAPI -> Python rules -> Gemini Flash -> Gemini Flash-Lite -> Groq GPT-OSS 20B
-GitHub Actions captured logs ┘                                  └─> structured analysis -> dashboard
+React dashboard ─────────────┐
+VS Code extension ───────────┼─> FastAPI -> Python rules -> Gemini Flash -> Gemini Flash-Lite -> Groq GPT-OSS 20B
+GitHub Actions captured logs ┘                         └─> structured analysis -> calling interface
 ```
 
 Rules run first. Known failures return without a model call. Ambiguous failures use the backend orchestrator and its bounded retry and failover policy. Provider keys stay in the backend environment. The frontend calls FastAPI only.
@@ -19,6 +19,8 @@ Rules run first. Known failures return without a model call. Ambiguous failures 
 - GitHub Actions workflow metadata and links to the source run.
 - Backend and provider configuration status based on `/health`.
 - Session activity and GitHub result snapshots held temporarily in memory; no analysis database is used.
+- The React dashboard displays results directly. The VS Code extension uses native editor notifications and a persistent **Project K Analysis** output channel.
+- SNS is not part of application analysis or editor notifications. Existing AWS SNS topics and CloudWatch alarm actions are managed separately and remain untouched.
 
 ## Run locally
 
@@ -52,6 +54,23 @@ npm run dev
 ```
 
 The default API address is `http://127.0.0.1:8000`. Set `VITE_API_URL` before starting Vite to use a different backend origin. The same value is bundled into the frontend, so it must never contain a credential.
+
+The dashboard blocks log uploads unless the backend is HTTPS or loopback. The deployed `http://3.107.85.163` endpoint is not suitable for sending pipeline logs; configure HTTPS with a domain before using it for uploads.
+
+### VS Code extension
+
+For local extension development, open `vscode-extension/` in VS Code and press **F5** to launch an Extension Development Host. To create an installable VSIX, run these commands from that folder:
+
+```powershell
+npx --yes @vscode/vsce package
+code --install-extension .\project-k-pipeline-analyzer-1.0.0.vsix
+```
+
+Share the generated VSIX with another developer; install it with `code --install-extension <path-to-vsix>` or VS Code's **Install from VSIX...** command. Project K is not published on the VS Code Marketplace.
+
+Set `projectK.apiUrl` in VS Code settings. Use `http://127.0.0.1:8000` or another loopback URL for local development, and an HTTPS URL for remote use. The extension refuses to send logs or a token to the deployed HTTP endpoint. If a remote reverse proxy requires a bearer token, run **Project K: Set Backend Token**; it is kept in VS Code SecretStorage and sent only over HTTPS. **Project K: Clear Backend Token** removes it. The FastAPI upload routes do not implement user login; this setting supports a token-aware HTTPS proxy. The GitHub Actions ingestion token is separate and should not be reused here.
+
+After analysis, the extension shows a native VS Code notification and appends structured details to **Project K Analysis**. Use the notification's **View Results** action or open the output channel later. It includes returned category, detected error, root cause, matched evidence, suggested fixes, confidence, and provider/model when present.
 
 ## Manual log upload
 
@@ -99,7 +118,7 @@ The JSON file uses the same field names as the Actions workflow. A minimal examp
 }
 ```
 
-The workflow reports failure even if notification cannot be delivered: the notification step is allowed to fail without changing the prior build/test result. This matters for fork pull requests, where GitHub does not provide repository secrets to the workflow.
+The workflow reports failure even if the Project K ingestion callback cannot be delivered: that step is allowed to fail without changing the prior build/test result. This matters for fork pull requests, where GitHub does not provide repository secrets to the workflow.
 
 ## Dashboard data and retention
 
@@ -118,6 +137,15 @@ npm run build
 ```
 
 Backend AI tests use mocks and need no paid credentials. Frontend service tests use Node's built-in test runner and mock browser networking.
+
+Extension checks use Node's built-in test runner and mocked VS Code APIs:
+
+```powershell
+cd vscode-extension
+node --check extension.js
+node --check extension-core.js
+node --test extension.test.js
+```
 
 ## Known limitations
 

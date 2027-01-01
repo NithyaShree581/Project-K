@@ -42,8 +42,6 @@ AWS_STORAGE_ENABLED = _bool("AWS_STORAGE_ENABLED", False)
 AWS_CLOUDWATCH_ENABLED = _bool("AWS_CLOUDWATCH_ENABLED", False)
 AWS_CLOUDWATCH_NAMESPACE = os.getenv("AWS_CLOUDWATCH_NAMESPACE", "Project-K/Application").strip()
 AWS_CLOUDWATCH_LOG_GROUP = os.getenv("AWS_CLOUDWATCH_LOG_GROUP", "/project-k/application").strip()
-AWS_SNS_ENABLED = _bool("AWS_SNS_ENABLED", False)
-AWS_SNS_TOPIC_ARN = os.getenv("AWS_SNS_TOPIC_ARN", "").strip()
 AWS_PARAMETER_STORE_ENABLED = _bool("AWS_PARAMETER_STORE_ENABLED", False)
 AWS_PARAMETER_STORE_PREFIX = os.getenv("AWS_PARAMETER_STORE_PREFIX", "/project-k/production").strip().rstrip("/")
 AWS_S3_SSE = os.getenv("AWS_S3_SSE", "AES256").strip()
@@ -62,10 +60,8 @@ def validate_production_config() -> list[str]:
         errors.append("PROJECT_K_PUBLIC_URL must use HTTPS in production.")
     if AWS_STORAGE_ENABLED and not AWS_S3_BUCKET:
         errors.append("AWS_S3_BUCKET is required when AWS_STORAGE_ENABLED=true.")
-    if (AWS_STORAGE_ENABLED or AWS_CLOUDWATCH_ENABLED or AWS_SNS_ENABLED or AWS_PARAMETER_STORE_ENABLED) and not AWS_REGION:
+    if (AWS_STORAGE_ENABLED or AWS_CLOUDWATCH_ENABLED or AWS_PARAMETER_STORE_ENABLED) and not AWS_REGION:
         errors.append("AWS_REGION is required when an AWS integration is enabled.")
-    if AWS_SNS_ENABLED and not AWS_SNS_TOPIC_ARN:
-        errors.append("AWS_SNS_TOPIC_ARN is required when AWS_SNS_ENABLED=true.")
     if AWS_PARAMETER_STORE_ENABLED and not AWS_PARAMETER_STORE_PREFIX.startswith("/"):
         errors.append("AWS_PARAMETER_STORE_PREFIX must be an absolute Parameter Store path.")
     return errors

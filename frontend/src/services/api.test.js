@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analyzeFile, ApiError, getHealth, validateLogFile } from './api.js'
+import { analyzeFile, ApiError, getHealth, secureUploadTransportError, validateLogFile } from './api.js'
 import { safeWorkflowUrl } from './github.js'
 
 test('validates file type, emptiness and configured size limit', () => {
@@ -44,6 +44,12 @@ test('analyzes an uploaded file through both existing API endpoints and reports 
 
 test('invalid upload is rejected before network calls', async () => {
   await assert.rejects(() => analyzeFile({ name: 'bad.exe', size: 12 }), (error) => error instanceof ApiError && error.code === 'invalid_file')
+})
+
+test('blocks sensitive log uploads to remote HTTP backends', () => {
+  assert.match(secureUploadTransportError('', 'http://3.107.85.163/'), /require HTTPS/)
+  assert.equal(secureUploadTransportError('http://127.0.0.1:8000', 'http://localhost:5173/'), '')
+  assert.equal(secureUploadTransportError('https://api.example.test', 'https://dashboard.example.test/'), '')
 })
 
 test('backend errors preserve useful status and authentication details', async () => {

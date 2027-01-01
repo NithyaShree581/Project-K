@@ -6,7 +6,11 @@
   "publisher": "project-k",
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Other"],
-  "activationEvents": ["onCommand:projectK.analyzeCurrentFile", "onCommand:projectK.analyzeSelection", "onCommand:projectK.pasteLog"],
+  "activationEvents": ["onCommand:projectK.analyzeCurrentFile", "onCommand:projectK.analyzeSelection", "onCommand:projectK.pasteLog", "onCommand:projectK.setBackendToken", "onCommand:projectK.clearBackendToken"],
+  "scripts": {
+    "check": "node --check extension.js && node --check extension-core.js && node --test extension.test.js",
+    "package": "npx --yes @vscode/vsce package"
+  },
   "main": "./extension.js",
   "contributes": {
     "configuration": {
@@ -17,9 +21,11 @@
       }
     },
     "commands": [
-      { "command": "projectK.analyzeCurrentFile", "title": "Project K: Analyze Current File" },
+      { "command": "projectK.analyzeCurrentFile", "title": "Project K: Analyze Current Log File" },
       { "command": "projectK.analyzeSelection", "title": "Project K: Analyze Selected Text" },
-      { "command": "projectK.pasteLog", "title": "Project K: Paste and Analyze Log" }
+      { "command": "projectK.pasteLog", "title": "Project K: Analyze Pasted Log" },
+      { "command": "projectK.setBackendToken", "title": "Project K: Set Backend Token" },
+      { "command": "projectK.clearBackendToken", "title": "Project K: Clear Backend Token" }
     ],
     "menus": { "editor/context": [{ "command": "projectK.analyzeSelection", "when": "editorHasSelection", "group": "project-k@1" }] }
   }

@@ -19,7 +19,6 @@ from app.redaction import redact_secrets
 from app.schemas import GitHubWorkflowFailure
 from app.storage import LogStorageError, get_log_storage
 from app.observability import record_analysis, record_request_error
-from app.notifications import notify_pipeline_failure
 
 class SafeJsonFormatter(logging.Formatter):
     def format(self, record):
@@ -216,7 +215,6 @@ def ingest_github_failure(payload: GitHubWorkflowFailure, authorization: str | N
             _github_results[run_key] = (time.monotonic() + config.GITHUB_SESSION_TTL, result)
             while len(_github_results) > 50:
                 _github_results.pop(next(iter(_github_results)))
-        notify_pipeline_failure(metadata, analysis)
         return result
     finally:
         with _github_lock:

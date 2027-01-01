@@ -2,7 +2,6 @@ from types import SimpleNamespace
 
 from app import config
 from app.cloudwatch import publish_metrics
-from app.notifications import notify_pipeline_failure
 from app.parameter_store import load_secret_overrides
 from app.storage import LocalLogStorage, S3LogStorage
 
@@ -59,16 +58,6 @@ def test_cloudwatch_publishes_only_named_metrics(monkeypatch):
     client = SimpleNamespace(put_metric_data=lambda **kwargs: calls.append(kwargs))
     assert publish_metrics([{'name': 'RequestErrors', 'value': 1}, {'name': 'bad metric', 'value': 2}], client)
     assert calls[0]['MetricData'][0]['MetricName'] == 'RequestErrors'
-
-
-def test_sns_notification_contains_summary_without_raw_log(monkeypatch):
-    monkeypatch.setattr(config, 'AWS_SNS_ENABLED', True)
-    monkeypatch.setattr(config, 'AWS_SNS_TOPIC_ARN', 'arn:aws:sns:ap-southeast-2:000000000000:topic')
-    calls = []
-    client = SimpleNamespace(publish=lambda **kwargs: calls.append(kwargs))
-    assert notify_pipeline_failure({'repository': 'team/repo'}, {'failure_id': 'id', 'likely_root_cause': 'test'}, client)
-    assert 'test' in calls[0]['Message']
-    assert 'raw_log' not in calls[0]['Message']
 
 
 def test_parameter_store_reads_only_allowlisted_values():
