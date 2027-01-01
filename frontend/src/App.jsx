@@ -206,7 +206,7 @@ function App() {
               <span>03</span>
               <div>
                 <strong>Analyze failure</strong>
-                <p>Rules classify the error and suggest a fix.</p>
+                <p>Rules check known errors first; AI providers explain ambiguous failures.</p>
               </div>
             </div>
 
@@ -251,7 +251,16 @@ function App() {
 
             <div className="result-section">
               <span>Suggested Solution</span>
-              <p>{analysis.suggested_solution}</p>
+                {(Array.isArray(analysis.suggested_solution)
+                  ? analysis.suggested_solution
+                  : [analysis.suggested_solution]).map((solution, index) => (
+                  <p key={index}>{solution}</p>
+                ))}
+            </div>
+
+            <div className="result-section">
+              <span>Analysis source</span>
+              <p>{analysis.analysis_source || 'rules'}{analysis.provider ? ` · ${analysis.provider} / ${analysis.model}` : ''}</p>
             </div>
 
             <div className="result-section">
