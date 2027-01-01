@@ -3,7 +3,11 @@ from google import genai
 from google.genai import types
 
 def generate(api_key: str, model: str, prompt: str, timeout: float, max_tokens: int) -> tuple[dict, int | None]:
-    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(
+        timeout=int(timeout * 1000),
+        # One SDK attempt keeps retry timing and total charges in orchestrator control.
+        retry_options=types.HttpRetryOptions(attempts=1),
+    ))
     response = client.models.generate_content(
         model=model,
         contents=prompt,
