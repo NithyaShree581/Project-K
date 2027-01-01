@@ -27,6 +27,6 @@ IMDS_TOKEN=$(curl -fsS -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aw
 INSTANCE_IP=$(curl -fsS -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
 sed -i "s/__PUBLIC_IP__/$INSTANCE_IP/" /etc/project-k/project-k.env
 chmod 0640 /etc/project-k/project-k.env
-/opt/project-k-repo/deployment/ec2/install_dependencies.sh
-/opt/project-k-repo/deployment/ec2/deploy_application.sh
+bash /opt/project-k-repo/deployment/ec2/install_dependencies.sh
+bash /opt/project-k-repo/deployment/ec2/deploy_application.sh
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json -s
