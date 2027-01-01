@@ -2,6 +2,7 @@
 set -euo pipefail
 REPO=/opt/project-k-repo
 install -d -o projectk -g projectk /opt/project-k/backend /var/www/project-k
+install -d -o projectk -g projectk /opt/project-k/backend/uploads
 cp -a "$REPO/backend/app" "$REPO/backend/requirements.txt" /opt/project-k/backend/
 python3 -m venv /opt/project-k/venv
 /opt/project-k/venv/bin/pip install --upgrade pip

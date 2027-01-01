@@ -17,6 +17,9 @@ AWS_S3_SSE=AES256
 PROJECT_K_PUBLIC_URL=
 CORS_ALLOWED_ORIGINS=http://__PUBLIC_IP__
 ENV
+IMDS_TOKEN=$(curl -fsS -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+INSTANCE_IP=$(curl -fsS -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4)
+sed -i "s/__PUBLIC_IP__/$INSTANCE_IP/" /etc/project-k/project-k.env
 chmod 0640 /etc/project-k/project-k.env
 /opt/project-k-repo/deployment/ec2/install_dependencies.sh
 /opt/project-k-repo/deployment/ec2/deploy_application.sh
