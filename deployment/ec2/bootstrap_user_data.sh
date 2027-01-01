@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 REPO=https://github.com/NithyaShree581/Project-K.git
-git clone --depth 1 --branch main "$REPO" /opt/project-k-repo
+id -u projectk >/dev/null 2>&1 || useradd --system --home /opt/project-k --shell /usr/sbin/nologin projectk
+if [ -d /opt/project-k-repo/.git ]; then
+  git -C /opt/project-k-repo fetch --depth 1 origin main
+  git -C /opt/project-k-repo reset --hard origin/main
+else
+  git clone --depth 1 --branch main "$REPO" /opt/project-k-repo
+fi
 install -d -o root -g projectk -m 0750 /etc/project-k
 cat >/etc/project-k/project-k.env <<'ENV'
 APP_ENV=production
