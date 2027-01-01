@@ -6,7 +6,7 @@ FastAPI accepts `.txt` and `.log` uploads, assigns a UUID, and saves the log und
 
 AI analysis is returned in the existing `{ failure_id, filename, analysis }` API envelope. The dashboard receives the same response immediately. Responses are not written to disk. A short in-memory cache coalesces duplicate requests by failure ID; it is process-local and disappears on restart. Multiple workers do not share cache or circuit state, and an upstream call that completed while its response was lost cannot be guaranteed exactly once.
 
-GitHub Actions posts selected command output to `POST /api/github/workflow-failure` with a bearer token configured as `PROJECT_K_INGEST_TOKEN`. The endpoint validates metadata and size, then calls the same `_analyze_text` routine as manual upload. It deduplicates by repository, workflow run ID, run attempt, and job. The latest 50 summaries are held temporarily in process memory for `GITHUB_SESSION_TTL` seconds so the dashboard can poll `GET /api/github/workflow-failures`; raw GitHub logs are not stored in this index. The read endpoint is intended for the existing trusted/private backend deployment, which has no user login system yet.
+GitHub Actions posts selected, bounded command output to `POST /api/github/workflow-failure` with a bearer token configured as `PROJECT_K_INGEST_TOKEN`. The endpoint validates metadata and size, then calls the same `_analyze_text` routine as manual upload. It deduplicates by repository, workflow run ID, run attempt, and job. Results are returned to the calling workflow and rendered in its GitHub Actions job summary. There is no unauthenticated workflow-result listing endpoint; the service has no user login or repository authorization system.
 
 ## Setup and run
 
@@ -42,7 +42,7 @@ The existing `backend/.env` is ignored by Git. Edit that file locally and enter 
 | `AI_PROVIDER_COOLDOWN` | `60` | Circuit-breaker cooldown after temporary failure |
 | `AI_DEDUPE_TTL` | `300` | Completed in-memory response reuse window |
 | `PROJECT_K_INGEST_TOKEN` | empty | Bearer token required by GitHub Actions ingestion |
-| `GITHUB_SESSION_TTL` | `3600` | Lifetime in seconds for temporary dashboard workflow summaries |
+| `GITHUB_SESSION_TTL` | `3600` | Lifetime in seconds for temporary workflow deduplication entries |
 
 Model IDs are configurable because provider catalogs and access change. The defaults were checked against the current [Gemini model catalog](https://ai.google.dev/gemini-api/docs/models), [Gemini deprecation guide](https://ai.google.dev/gemini-api/docs/deprecations), and [Groq supported models](https://console.groq.com/docs/models): Gemini `gemini-3.8-flash`, Gemini `gemini-3.5-flash-lite`, and Groq `openai/gpt-oss-20b`. Provider account access and quotas can still vary. No pricing or quota is hardcoded.
 

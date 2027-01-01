@@ -18,7 +18,7 @@ Rules run first. Known failures return without a model call. Ambiguous failures 
 - Structured root cause, fix suggestions, confidence, source, model attempts, and matched lines.
 - GitHub Actions workflow metadata and links to the source run.
 - Backend and provider configuration status based on `/health`.
-- Session activity and GitHub result snapshots held temporarily in memory; no analysis database is used.
+- Manual session activity held in browser memory; automatic GitHub analysis is returned to its originating run summary.
 - The React dashboard displays results directly. The VS Code extension uses native editor notifications and a persistent **Project K Analysis** output channel.
 - SNS is not part of application analysis or editor notifications. Existing AWS SNS topics and CloudWatch alarm actions are managed separately and remain untouched.
 
@@ -78,16 +78,16 @@ Open the dashboard, drop or choose a `.txt`/`.log` file, then select **Upload an
 
 ## GitHub Actions integration
 
-The example workflow at `.github/workflows/project-k-ci.yml` runs on pushes to `main`, pull requests, and manual dispatch. It captures output from backend compilation, dependency installation, tests, and an optional demonstration failure. On failure it submits that selected command output and run metadata. It does not retrieve or claim to include every raw GitHub Actions log.
+The example workflow at `.github/workflows/project-k-ci.yml` runs on pushes to `main`, pull requests, and manual dispatch. It captures selected backend compile/install/test and dashboard install/test/build output in a runner temporary file. Captured output is not printed into the public Actions log. A failing job sends a bounded, redacted excerpt plus run metadata to Project K over HTTPS, then adds the returned structured analysis to that run's job summary. Successful jobs do not submit logs. The workflow does not retrieve every raw GitHub Actions log.
 
 Configure the repository:
 
 1. In **Settings → Secrets and variables → Actions → Secrets**, add `PROJECT_K_INGEST_TOKEN` with the same random value as backend `PROJECT_K_INGEST_TOKEN`.
 2. In **Settings → Secrets and variables → Actions → Variables**, add `PROJECT_K_API_URL`, for example `https://your-backend.example`. Do not include a trailing slash.
 3. Make the FastAPI service reachable from GitHub Actions over HTTPS. A local `127.0.0.1` backend is not reachable from GitHub-hosted runners; use a deployed endpoint or self-hosted runner.
-4. Run **Project K CI**. To verify the failure path, use **Run workflow** and enable `force_failure`; it is off by default.
+4. Run **Project K CI**. To verify the failure path, use **Run workflow** and enable `force_failure`; it is off by default. The callback retries temporary network and server errors up to three times. Its step is allowed to fail without changing the original build/test outcome.
 
-The ingestion route is `POST /api/github/workflow-failure`. It requires `Authorization: Bearer <PROJECT_K_INGEST_TOKEN>` and JSON with `log_text`, repository, workflow and run IDs, run number/attempt, branch, commit SHA/message, job name, failed status, event type, and timestamp. The backend validates the body and log size, redacts credentials, constructs the GitHub run URL from validated repository/run identifiers, and invokes the same `_analyze_text` path as manual uploads.
+The ingestion route is `POST /api/github/workflow-failure`. It requires `Authorization: Bearer <PROJECT_K_INGEST_TOKEN>` and JSON with `log_text`, repository, workflow and run IDs, run number/attempt, branch, commit SHA, job name, failed status, event type, and timestamp. The backend validates the body and log size, redacts credentials, constructs the GitHub run URL from validated repository/run identifiers, and invokes the same `_analyze_text` path as manual uploads. Duplicate submissions for the same repository, run, attempt, and job reuse the cached response while that backend process is running.
 
 For local requests, keep the token in environment variables and do not paste it into source files:
 
@@ -122,9 +122,9 @@ The workflow reports failure even if the Project K ingestion callback cannot be 
 
 ## Dashboard data and retention
 
-Manual activity is held in React memory for the open browser session. GitHub analysis summaries are held by the backend in process memory for `GITHUB_SESSION_TTL` seconds (default one hour), capped at 50 entries, and the dashboard polls that temporary endpoint. Raw GitHub command logs are not retained by this in-memory index; they are redacted before analysis. The AI response cache is also temporary. Restarting the backend clears GitHub results and deduplication state. Multiple backend processes or instances do not share state, and an upstream AI call that completed while its response was lost cannot be guaranteed exactly once.
+Manual activity is held in React memory for the open browser session. The GitHub workflow summary is written to the originating Actions run, where GitHub repository permissions control access. Project K keeps only temporary in-process data for deduplication; no unauthenticated result-list endpoint is exposed. Restarting the backend clears deduplication state. Multiple backend processes or instances do not share state, and an upstream AI call that completed while its response was lost cannot be guaranteed exactly once.
 
-The backend currently has no user login system. Keep the API behind a trusted/private network or add application-level access control before exposing dashboard result endpoints to untrusted users. The ingestion token protects GitHub writes; it is never sent to the React application.
+The backend currently has no user login system. The ingestion token protects GitHub writes and is never sent to the React application. Automatic results therefore remain in the GitHub run summary; the dashboard and VS Code extension do not retrieve private workflow results.
 
 ## Tests
 
@@ -136,7 +136,7 @@ npm test
 npm run build
 ```
 
-Backend AI tests use mocks and need no paid credentials. Frontend service tests use Node's built-in test runner and mock browser networking.
+Backend AI and CI notification tests use mocks and need no paid credentials or live Project K service. Frontend service tests use Node's built-in test runner and mock browser networking.
 
 Extension checks use Node's built-in test runner and mocked VS Code APIs:
 
@@ -150,6 +150,8 @@ node --test extension.test.js
 ## Known limitations
 
 - The workflow reports selected command output only; GitHub's complete job logs are not fetched.
+- Automatic notification requires a reachable HTTPS backend. The deployed HTTP endpoint is intentionally rejected by the CI sender.
+- Automatic results are not fetched into the dashboard or extension because Project K has no user or repository authorization layer.
 - Provider progress is shown after the backend returns its actual attempts; no fake live provider state is displayed.
 - Temporary result and duplicate protection are process-local, not shared across workers or restarts.
 - Secret redaction is best effort. Review what your CI commands print and avoid deliberately echoing credentials.

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { createServer } from 'vite'
+import { readFile } from 'node:fs/promises'
 
 async function withApp(callback) {
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
@@ -19,10 +20,19 @@ test('dashboard renders live overview and honest empty session state', async () 
     const markup = renderToString(createElement(App))
     assert.match(markup, /Pipeline intelligence/)
     assert.match(markup, /Inspect a pipeline log/)
-    assert.match(markup, /No analyses in this session/)
+    assert.match(markup, /No manual analyses in this session/)
     assert.match(markup, /Checking backend and AI configuration/)
+    assert.match(markup, /Automatic workflow results stay in their GitHub Actions run summaries/)
     assert.doesNotMatch(markup, /Pipeline Runs.{0,30}12/)
   })
+})
+
+test('dashboard does not poll or expose private workflow result listings', async () => {
+  const appSource = await readFile(new URL('./App.jsx', import.meta.url), 'utf8')
+  const apiSource = await readFile(new URL('./services/api.js', import.meta.url), 'utf8')
+  assert.match(appSource, /shared dashboard has no login or repository authorization/)
+  assert.doesNotMatch(appSource, /getRecentGitHubFailures/)
+  assert.doesNotMatch(apiSource, /getRecentGitHubFailures/)
 })
 
 test('analysis result component displays returned provider and GitHub metadata', async () => {

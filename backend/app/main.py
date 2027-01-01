@@ -220,12 +220,3 @@ def ingest_github_failure(payload: GitHubWorkflowFailure, authorization: str | N
         with _github_lock:
             _github_inflight.pop(run_key, None)
             event.set()
-
-@app.get("/api/github/workflow-failures")
-def recent_github_failures():
-    """Return short-lived workflow summaries for the dashboard; no raw logs are retained."""
-    with _github_lock:
-        _prune_github_results(time.monotonic())
-        items = [value[1] for value in reversed(list(_github_results.values()))]
-        items = items[:25]
-    return {"items": items, "storage": "in_memory_temporary", "ttl_seconds": config.GITHUB_SESSION_TTL}

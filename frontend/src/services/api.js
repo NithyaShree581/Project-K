@@ -121,7 +121,3 @@ export async function analyzeFile(file, { maxSizeMb = 5, onUploadProgress = () =
 export function getHealth() {
   return requestJson('/health')
 }
-
-export function getRecentGitHubFailures() {
-  return requestJson('/api/github/workflow-failures')
-}

@@ -116,9 +116,11 @@ def test_github_duplicate_run_uses_cached_result(monkeypatch):
     assert duplicate.json()["duplicate"] is True
     assert first.json()["failure_id"] == duplicate.json()["failure_id"]
     assert calls["count"] == 1
-    recent = client.get("/api/github/workflow-failures").json()
-    assert recent["storage"] == "in_memory_temporary"
-    assert recent["items"][0]["failure_id"] == first.json()["failure_id"]
+
+def test_github_result_listing_is_not_exposed_without_user_authorization(monkeypatch):
+    github_client(monkeypatch)
+    response = TestClient(main.app).get("/api/github/workflow-failures")
+    assert response.status_code == 404
 
 def test_github_ai_result_uses_same_analysis_function(monkeypatch):
     github_client(monkeypatch)
