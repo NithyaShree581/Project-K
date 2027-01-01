@@ -46,10 +46,11 @@ export function secureUploadTransportError(apiUrl, pageUrl) {
   return ''
 }
 
-function uploadFile(file, onProgress) {
+function uploadFile(file, onProgress, token) {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
     request.open('POST', `${API_URL}/api/logs/upload`)
+    if (token) request.setRequestHeader('Authorization', `Bearer ${token}`)
     request.timeout = 60000
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
@@ -104,18 +105,27 @@ async function requestJson(path, options = {}, timeoutMs = 15000) {
   }
 }
 
-export async function analyzeFile(file, { maxSizeMb = 5, onUploadProgress = () => {}, onUploaded = () => {} } = {}) {
+export async function analyzeFile(file, { maxSizeMb = 5, onUploadProgress = () => {}, onUploaded = () => {}, token } = {}) {
   const validationError = validateLogFile(file, maxSizeMb)
   if (validationError) throw new ApiError(validationError, { code: 'invalid_file' })
   const transportError = secureUploadTransportError(API_URL, globalThis.window?.location?.href)
   if (transportError) throw new ApiError(transportError, { code: 'insecure_transport' })
-  const upload = await uploadFile(file, onUploadProgress)
+  const upload = await uploadFile(file, onUploadProgress, token)
   onUploaded(upload)
-  const result = await requestJson(`/api/logs/${encodeURIComponent(upload.failure_id)}/analyze`, { method: 'POST' }, 180000)
+  const result = await requestJson(`/api/logs/${encodeURIComponent(upload.failure_id)}/analyze`, {
+    method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {},
+  }, 180000)
   if (!result.analysis || !result.failure_id) {
     throw new ApiError('The backend returned an incomplete analysis.', { code: 'invalid_response' })
   }
   return { ...result, filename: file.name, source: 'manual' }
+}
+
+export async function authenticateSession(token) {
+  const transportError = secureUploadTransportError(API_URL, globalThis.window?.location?.href)
+  if (transportError) throw new ApiError(transportError, { code: 'insecure_transport' })
+  if (!token?.trim()) throw new ApiError('Enter your Project K user token.', { code: 'unauthorized' })
+  return requestJson('/api/auth/session', { headers: { Authorization: `Bearer ${token.trim()}` } })
 }
 
 export function getHealth() {

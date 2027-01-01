@@ -23,7 +23,9 @@ AWS_CLOUDWATCH_LOG_GROUP=/project-k/application
 AWS_PARAMETER_STORE_ENABLED=false
 AWS_S3_SSE=AES256
 PROJECT_K_PUBLIC_URL=
+PROJECT_K_USER_TOKENS_JSON={}
 CORS_ALLOWED_ORIGINS=http://$INSTANCE_IP
+APP_ALLOWED_HOSTS=$INSTANCE_IP
 ENV
 chmod 0640 /etc/project-k/project-k.env
 bash /opt/project-k-repo/deployment/ec2/install_dependencies.sh

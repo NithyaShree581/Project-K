@@ -5,7 +5,7 @@ import LogUpload from './components/LogUpload'
 import ProviderStatus from './components/ProviderStatus'
 import RecentActivity from './components/RecentActivity'
 import StatusBadge from './components/StatusBadge'
-import { analyzeFile, getHealth } from './services/api'
+import { analyzeFile, authenticateSession, getHealth } from './services/api'
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: '◫' },
@@ -45,7 +45,7 @@ function DashboardOverview({ items, health, busy, onSelect }) {
 function GitHubPage() {
   return <>
     <div className="page-title-row"><div><p className="eyebrow">INTEGRATIONS / GITHUB ACTIONS</p><h1>Workflow failures</h1><p className="page-subtitle">Automatic analyses are returned to the originating GitHub Actions run.</p></div><StatusBadge tone="neutral">Run summary</StatusBadge></div>
-    <section className="panel empty-state github-empty"><span className="empty-icon">⌘</span><h2>Review automatic analysis in GitHub Actions</h2><p>When a configured build or test job fails, Project K analyzes a bounded log excerpt and adds the structured response to that run’s job summary. This shared dashboard has no login or repository authorization, so it does not fetch or expose workflow results from private repositories.</p><a href="https://github.com/NithyaShree581/Project-K/actions" target="_blank" rel="noreferrer" className="button-secondary">Open GitHub Actions ↗</a></section>
+    <section className="panel empty-state github-empty"><span className="empty-icon">⌘</span><h2>Review automatic analysis in GitHub Actions</h2><p>When a configured build or test job fails, Project K analyzes a bounded log excerpt and adds the structured response to that run’s job summary. The dashboard does not have GitHub repository authorization, so it does not fetch or expose workflow results from private repositories.</p><a href="https://github.com/NithyaShree581/Project-K/actions" target="_blank" rel="noreferrer" className="button-secondary">Open GitHub Actions ↗</a></section>
   </>
 }
 
@@ -62,6 +62,11 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [notice, setNotice] = useState('')
+  const [sessionToken, setSessionToken] = useState('')
+  const [sessionUser, setSessionUser] = useState('')
+  const [authInput, setAuthInput] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
 
   const refreshHealth = useCallback(async () => {
     try { setHealth(await getHealth()) } catch { setHealth(null) } finally { setHealthLoading(false) }
@@ -81,6 +86,31 @@ function App() {
 
   const selectedItem = selected === false ? null : selected || items[0] || null
 
+  const handleLogin = async (event) => {
+    event.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const response = await authenticateSession(authInput)
+      setSessionToken(authInput.trim())
+      setSessionUser(response.user_id)
+      setAuthInput('')
+    } catch (error) {
+      setAuthError(error.message)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const handleLogout = () => {
+    setSessionToken('')
+    setSessionUser('')
+    setItems([])
+    setSelected(null)
+    setNotice('')
+    setPage('overview')
+  }
+
   const handleAnalyze = async (file) => {
     setBusy(true)
     setUploadProgress(0)
@@ -89,6 +119,7 @@ function App() {
     try {
       const result = await analyzeFile(file, {
         maxSizeMb: health?.max_upload_size_mb || 5,
+        token: sessionToken,
         onUploadProgress: setUploadProgress,
         onUploaded: () => { setUploadProgress(0); setNotice('Log uploaded. Waiting for backend analysis…') },
       })
@@ -120,8 +151,9 @@ function App() {
       <div className="sidebar-bottom"><div className="sidebar-note"><span className={`backend-light ${health ? 'online' : ''}`} /><div><strong>{health ? 'API connected' : healthLoading ? 'Connecting…' : 'API offline'}</strong><small>FastAPI · local service</small></div></div><p className="sidebar-footnote">Analysis is temporary.<br />No permanent result history.</p></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div className="breadcrumb"><span>PROJECT K</span><i>/</i><strong>{NAV_ITEMS.find((item) => item.id === page)?.label}</strong></div><div className="topbar-right"><span className="private-label"><i /> Session workspace</span><span className="avatar">K</span></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>PROJECT K</span><i>/</i><strong>{NAV_ITEMS.find((item) => item.id === page)?.label}</strong></div><div className="topbar-right"><span className="private-label"><i />{sessionUser ? ` Signed in as ${sessionUser}` : ' Sign in required'}</span>{sessionToken && <button className="text-button" onClick={handleLogout}>Sign out</button>}<span className="avatar">K</span></div></header>
       <div className="content-wrap">
+        {!sessionToken ? <section className="panel auth-card"><p className="eyebrow">PRIVATE WORKSPACE</p><h1>Sign in to Project K</h1><p className="muted">Enter the personal token provisioned for your account. It stays in memory for this browser tab and is sent only to the configured HTTPS backend.</p><form onSubmit={handleLogin}><label htmlFor="project-k-token">User token</label><input id="project-k-token" type="password" autoComplete="current-password" value={authInput} onChange={(event) => setAuthInput(event.target.value)} required /><button className="primary-button" type="submit" disabled={authBusy}>{authBusy ? 'Checking token…' : 'Sign in'} <span aria-hidden="true">→</span></button></form>{authError && <p className="notice notice-error" role="alert">{authError}</p>}</section> : <>
         <ProviderStatus health={health} loading={healthLoading} />
         {notice && page === 'overview' && <div className={`notice ${notice.startsWith('Analysis returned') ? 'notice-success' : notice.startsWith('Rules ran') ? 'notice-warning' : 'notice-info'}`} role="status">{busy && <span className="spinner" />}{notice}{busy && uploadProgress > 0 && <span className="progress-value">{uploadProgress}% uploaded</span>}{!busy && <button aria-label="Dismiss status" onClick={() => setNotice('')}>×</button>}</div>}
         {page === 'overview' && <>
@@ -132,6 +164,7 @@ function App() {
         {page === 'github' && <GitHubPage />}
         {page === 'session' && <SessionPage items={items} onSelect={chooseItem} />}
       <footer className="app-footer"><span>Project K · CI/CD failure analyzer</span><span>Browser activity is temporary; automatic results stay in GitHub run summaries.</span></footer>
+        </>}
       </div>
     </main>
   </div>

@@ -35,11 +35,13 @@ Copy-Item .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Edit `backend/.env` to add `GEMINI_API_KEY` and/or `GROQ_API_KEY`. Leave them blank to use rule-based analysis without AI. Set `PROJECT_K_INGEST_TOKEN` to a long random value for GitHub workflow ingestion. To generate one locally:
+Edit `backend/.env` to add `GEMINI_API_KEY` and/or `GROQ_API_KEY`. Leave them blank to use rule-based analysis without AI. Set `PROJECT_K_USER_TOKENS_JSON` to a JSON map of unique, at-least-32-character personal tokens for manual API access, and set `PROJECT_K_INGEST_TOKEN` to a separate random value for GitHub workflow ingestion. To generate each token locally:
 
 ```powershell
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
+
+Keep generated values in `backend/.env` or a secret manager, and give each user only their own token. The dashboard keeps its token in tab memory; VS Code uses SecretStorage. Rotate or revoke a user by changing/removing their map entry and restarting the backend. Do not commit any token.
 
 Never commit `.env`. The root `.gitignore` excludes it.
 
@@ -68,7 +70,7 @@ code --install-extension .\project-k-pipeline-analyzer-1.0.0.vsix
 
 Share the generated VSIX with another developer; install it with `code --install-extension <path-to-vsix>` or VS Code's **Install from VSIX...** command. Project K is not published on the VS Code Marketplace.
 
-Set `projectK.apiUrl` in VS Code settings. Use `http://127.0.0.1:8000` or another loopback URL for local development, and an HTTPS URL for remote use. The extension refuses to send logs or a token to the deployed HTTP endpoint. If a remote reverse proxy requires a bearer token, run **Project K: Set Backend Token**; it is kept in VS Code SecretStorage and sent only over HTTPS. **Project K: Clear Backend Token** removes it. The FastAPI upload routes do not implement user login; this setting supports a token-aware HTTPS proxy. The GitHub Actions ingestion token is separate and should not be reused here.
+Set `projectK.apiUrl` in VS Code settings. Use `http://127.0.0.1:8000` or another loopback URL for local development, and an HTTPS URL for remote use. The extension refuses to send logs or a token to the deployed HTTP endpoint. **Project K: Set Backend Token** stores the user's individual backend token in VS Code SecretStorage and sends it only over HTTPS. **Project K: Clear Backend Token** removes it. The GitHub Actions ingestion token is separate and must not be reused here.
 
 After analysis, the extension shows a native VS Code notification and appends structured details to **Project K Analysis**. Use the notification's **View Results** action or open the output channel later. It includes returned category, detected error, root cause, matched evidence, suggested fixes, confidence, and provider/model when present.
 
@@ -124,7 +126,23 @@ The workflow reports failure even if the Project K ingestion callback cannot be 
 
 Manual activity is held in React memory for the open browser session. The GitHub workflow summary is written to the originating Actions run, where GitHub repository permissions control access. Project K keeps only temporary in-process data for deduplication; no unauthenticated result-list endpoint is exposed. Restarting the backend clears deduplication state. Multiple backend processes or instances do not share state, and an upstream AI call that completed while its response was lost cannot be guaranteed exactly once.
 
-The backend currently has no user login system. The ingestion token protects GitHub writes and is never sent to the React application. Automatic results therefore remain in the GitHub run summary; the dashboard and VS Code extension do not retrieve private workflow results.
+Manual activity is held in browser memory. Raw logs are stored under separate per-user paths (S3 when enabled, local filesystem otherwise); the backend returns analysis directly to the authenticated caller and does not persist analysis results. Automatic results remain in GitHub run summaries.
+
+## Security and authentication status
+
+The GitHub ingestion route uses a separate bearer token and constant-time comparison. Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`; store it as backend `PROJECT_K_INGEST_TOKEN` and GitHub Actions secret of the same name. Rotate by changing both together, then restart the backend if the value is in its environment file. Revoke by removing it from both places. Never use this token as a person’s login credential.
+
+Manual dashboard and VS Code access use individually provisioned high-entropy bearer tokens. Configure `PROJECT_K_USER_TOKENS_JSON` as a JSON object from opaque user IDs to unique tokens at least 32 characters long, for example `{"alice":"<generated token>"}`. The dashboard keeps the token in React memory for its open tab; VS Code keeps it in SecretStorage. FastAPI validates it for upload and analysis and places each user's raw logs in a separate storage scope, so another configured user cannot analyze that log ID. No user token is shared across accounts, and the GitHub ingestion token is separate. Tokens do not expire automatically; an administrator rotates or revokes them by changing/removing the user's map entry and restarting the backend. The optional SSM integration can store `PROJECT_K_USER_TOKENS_JSON` as a SecureString.
+
+This is admin-managed token authentication, not a hosted identity platform: there is no self-service signup, password reset, MFA, or automatic expiration. User creation, secure token delivery, rotation, and revocation require an administrator. CORS and UUID log IDs are not authentication. The service does not expose a workflow-result listing API, and GitHub's own repository permissions protect run summaries.
+
+No cookies are used. Production CORS should list only the dashboard origin, production host checks use `APP_ALLOWED_HOSTS`, and the NGINX deployment config applies an API request limit. Keep user, provider, and ingestion credentials in private environment configuration or the optional AWS Parameter Store integration, and never put them in the frontend bundle.
+
+## HTTPS deployment readiness
+
+The initial NGINX HTTP site is for setup only. The TLS template and Certbot procedure, including HTTP-to-HTTPS redirects, exact CORS and host settings, renewal check, and the domain value you must supply, are in [deployment/README.md](deployment/README.md). No domain is assumed. Remote clients reject insecure HTTP for log uploads. Do not send logs to the existing public HTTP address. EC2 is intentionally left stopped during local development; no AWS resources were changed.
+
+The deployment files describe one EC2 instance, S3 raw-log storage with a 30-day lifecycle when enabled, CloudWatch logs/metrics, and existing alarm actions. A stopped instance may still leave billable EBS, snapshots, public IPv4/Elastic IP, S3, CloudWatch, or SNS delivery resources. The repository says CPU and analysis-failure alarms target `Project-K-Alerts`, but live alarm/topic state could not be checked without AWS sign-in. See [deployment/README.md](deployment/README.md) for the boundary between checked-in templates and live AWS state.
 
 ## Tests
 
@@ -135,6 +153,8 @@ cd ..\frontend
 npm test
 npm run build
 ```
+
+The GitHub workflow runs the backend test suite with `PYTHONPATH=backend` from the repository root so imports match the backend package layout.
 
 Backend AI and CI notification tests use mocks and need no paid credentials or live Project K service. Frontend service tests use Node's built-in test runner and mock browser networking.
 
@@ -151,7 +171,7 @@ node --test extension.test.js
 
 - The workflow reports selected command output only; GitHub's complete job logs are not fetched.
 - Automatic notification requires a reachable HTTPS backend. The deployed HTTP endpoint is intentionally rejected by the CI sender.
-- Automatic results are not fetched into the dashboard or extension because Project K has no user or repository authorization layer.
+- Automatic results are not fetched into the dashboard or extension because Project K has no GitHub repository authorization integration.
 - Provider progress is shown after the backend returns its actual attempts; no fake live provider state is displayed.
 - Temporary result and duplicate protection are process-local, not shared across workers or restarts.
 - Secret redaction is best effort. Review what your CI commands print and avoid deliberately echoing credentials.

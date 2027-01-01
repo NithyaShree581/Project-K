@@ -61,7 +61,7 @@ jobs:
           overall=0
           run_capture 'Compile Python backend' python -m compileall -q backend/app || overall=1
           run_capture 'Install Python backend dependencies' python -m pip install -r backend/requirements.txt || overall=1
-          run_capture 'Run backend tests' python -m pytest -q backend/tests || overall=1
+          run_capture 'Run backend tests' env PYTHONPATH=backend python -m pytest -q backend/tests || overall=1
           run_capture 'Install dashboard dependencies' npm --prefix frontend ci || overall=1
           run_capture 'Run dashboard tests' npm --prefix frontend test || overall=1
           run_capture 'Build React dashboard' npm --prefix frontend run build || overall=1

@@ -15,22 +15,20 @@ async function withApp(callback) {
   }
 }
 
-test('dashboard renders live overview and honest empty session state', async () => {
+test('dashboard requires a per-user token before showing private workspace content', async () => {
   await withApp((App) => {
     const markup = renderToString(createElement(App))
-    assert.match(markup, /Pipeline intelligence/)
-    assert.match(markup, /Inspect a pipeline log/)
-    assert.match(markup, /No manual analyses in this session/)
-    assert.match(markup, /Checking backend and AI configuration/)
-    assert.match(markup, /Automatic workflow results stay in their GitHub Actions run summaries/)
-    assert.doesNotMatch(markup, /Pipeline Runs.{0,30}12/)
+    assert.match(markup, /Sign in to Project K/)
+    assert.match(markup, /User token/)
+    assert.doesNotMatch(markup, /Inspect a pipeline log/)
+    assert.doesNotMatch(markup, /Recent manual analyses/)
   })
 })
 
 test('dashboard does not poll or expose private workflow result listings', async () => {
   const appSource = await readFile(new URL('./App.jsx', import.meta.url), 'utf8')
   const apiSource = await readFile(new URL('./services/api.js', import.meta.url), 'utf8')
-  assert.match(appSource, /shared dashboard has no login or repository authorization/)
+  assert.match(appSource, /dashboard does not have GitHub repository authorization/)
   assert.doesNotMatch(appSource, /getRecentGitHubFailures/)
   assert.doesNotMatch(apiSource, /getRecentGitHubFailures/)
 })

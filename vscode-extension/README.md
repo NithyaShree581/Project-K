@@ -8,7 +8,7 @@ Use **Project K: Analyze Current Log File**, **Project K: Analyze Selected Text*
 
 ## Backend URL and transport
 
-Set `projectK.apiUrl` in VS Code settings. For local development, use `http://127.0.0.1:8000` while running FastAPI locally. For remote use, configure an HTTPS backend URL. The currently deployed `http://3.107.85.163` endpoint is HTTP only, so this extension refuses to send logs or tokens to it until HTTPS is configured. A bearer token is sent only to an HTTPS backend. It can be used with a token-aware reverse proxy; the current FastAPI log upload routes do not implement user login. The GitHub Actions ingestion token is separate and must not be reused.
+Set `projectK.apiUrl` in VS Code settings. For local development, use `http://127.0.0.1:8000` while running FastAPI locally. For remote use, configure an HTTPS backend URL. The currently deployed `http://3.107.85.163` endpoint is HTTP only, so this extension refuses to send logs or tokens to it until HTTPS is configured. A bearer token is sent only to an HTTPS backend. The backend validates the individual token from `PROJECT_K_USER_TOKENS_JSON` and scopes uploaded logs to that user. Do not use the GitHub Actions ingestion token as a person's credential. The extension does not retrieve automatic GitHub results.
 
 ## Run locally
 
@@ -22,5 +22,7 @@ From this folder, package the extension as a VSIX and install it locally:
 npx --yes @vscode/vsce package
 code --install-extension .\project-k-pipeline-analyzer-1.0.0.vsix
 ```
+
+Packaging requires npm/npx and `@vscode/vsce`. The local verification environment used for this release had Node and VS Code but no npm/npx, so VSIX packaging could not be run there.
 
 To install a shared VSIX, run `code --install-extension <path-to-vsix>` or use VS Code's **Install from VSIX...** command. This extension is not published on the VS Code Marketplace.

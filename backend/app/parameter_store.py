@@ -2,7 +2,7 @@
 import logging
 
 logger = logging.getLogger("project_k.parameter_store")
-SECRET_NAMES = ("GEMINI_API_KEY", "GROQ_API_KEY", "PROJECT_K_INGEST_TOKEN")
+SECRET_NAMES = ("GEMINI_API_KEY", "GROQ_API_KEY", "PROJECT_K_INGEST_TOKEN", "PROJECT_K_USER_TOKENS_JSON")
 
 def load_secret_overrides(region: str, prefix: str, client=None) -> dict[str, str]:
     if not region or not prefix:

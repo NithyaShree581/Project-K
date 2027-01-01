@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analyzeFile, ApiError, getHealth, secureUploadTransportError, validateLogFile } from './api.js'
+import { analyzeFile, ApiError, authenticateSession, getHealth, secureUploadTransportError, validateLogFile } from './api.js'
 import { safeWorkflowUrl } from './github.js'
 
 test('validates file type, emptiness and configured size limit', () => {
@@ -17,6 +17,7 @@ test('analyzes an uploaded file through both existing API endpoints and reports 
   class XHRMock {
     constructor() { this.upload = {}; this.status = 200 }
     open(method, url) { this.method = method; this.url = url }
+    setRequestHeader(name, value) { this.headers = { ...(this.headers || {}), [name]: value } }
     send() {
       this.upload.onprogress({ lengthComputable: true, loaded: 100, total: 100 })
       this.responseText = JSON.stringify({ failure_id: 'failure-1' })
@@ -28,10 +29,11 @@ test('analyzes an uploaded file through both existing API endpoints and reports 
   globalThis.fetch = async (url, options) => {
     assert.equal(url, 'http://127.0.0.1:8000/api/logs/failure-1/analyze')
     assert.equal(options.method, 'POST')
+    assert.equal(options.headers.Authorization, 'Bearer alice-token')
     return new Response(JSON.stringify({ failure_id: 'failure-1', analysis: { analysis_completed: true, failure_category: 'Test Failure' } }), { status: 200 })
   }
   try {
-    const result = await analyzeFile({ name: 'ci.log', size: 25 }, { onUploadProgress: (value) => progress.push(value) })
+    const result = await analyzeFile({ name: 'ci.log', size: 25 }, { token: 'alice-token', onUploadProgress: (value) => progress.push(value) })
     assert.equal(result.analysis.failure_category, 'Test Failure')
     assert.equal(result.filename, 'ci.log')
     assert.deepEqual(progress, [100])
@@ -39,6 +41,20 @@ test('analyzes an uploaded file through both existing API endpoints and reports 
     globalThis.XMLHttpRequest = originals.xhr
     globalThis.FormData = originals.form
     globalThis.fetch = originals.fetch
+  }
+})
+
+test('dashboard session authentication sends an individual bearer token securely', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:8000/api/auth/session')
+    assert.equal(options.headers.Authorization, 'Bearer personal-user-token')
+    return new Response(JSON.stringify({ user_id: 'alice' }), { status: 200 })
+  }
+  try {
+    assert.deepEqual(await authenticateSession('personal-user-token'), { user_id: 'alice' })
+  } finally {
+    globalThis.fetch = originalFetch
   }
 })
 

@@ -40,6 +40,20 @@ def test_s3_storage_keeps_raw_log_only_and_cleans_local_copy(tmp_path):
     assert list(s3.objects) == [f'raw-logs/{failure_id}.log']
 
 
+def test_s3_user_scopes_are_separate_under_existing_raw_logs_prefix():
+    s3 = FakeS3()
+    storage = S3LogStorage('project-k-test-bucket', 'ap-southeast-2', s3)
+    failure_id = 'c3c3c3c3-c3c3-c3c3-c3c3-c3c3c3c3c3c3'
+    storage.save_log(failure_id, 'alice private log', user_id='alice')
+    storage.save_log(failure_id, 'bob private log', user_id='bob')
+    assert storage.get_log(failure_id, user_id='alice') == 'alice private log'
+    assert storage.get_log(failure_id, user_id='bob') == 'bob private log'
+    assert set(s3.objects) == {
+        f'raw-logs/users/alice/{failure_id}.log',
+        f'raw-logs/users/bob/{failure_id}.log',
+    }
+
+
 def test_s3_failure_falls_back_to_private_local_storage(tmp_path):
     class BrokenS3:
         def put_object(self, **kwargs):
@@ -68,5 +82,5 @@ def test_parameter_store_reads_only_allowlisted_values():
         return {'Parameter': {'Value': 'value'}}
 
     values = load_secret_overrides('ap-southeast-2', '/project-k/production', SimpleNamespace(get_parameter=get_parameter))
-    assert set(values) == {'GEMINI_API_KEY', 'GROQ_API_KEY', 'PROJECT_K_INGEST_TOKEN'}
+    assert set(values) == {'GEMINI_API_KEY', 'GROQ_API_KEY', 'PROJECT_K_INGEST_TOKEN', 'PROJECT_K_USER_TOKENS_JSON'}
     assert all(name.startswith('/project-k/production/') for name in requested)

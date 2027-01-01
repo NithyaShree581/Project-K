@@ -11,6 +11,7 @@ from uuid import uuid4
 from fastapi import FastAPI, UploadFile, File, HTTPException, Header
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import config
 from app.analyzer import analyze_log
@@ -33,7 +34,9 @@ logger = logging.getLogger("project_k.api")
 
 app = FastAPI(title="Project K API", description="AI-powered CI/CD Pipeline Failure Analyzer", version="2.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ALLOWED_ORIGINS,
-                   allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+                   allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
+if config.APP_ENV == "production":
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.APP_ALLOWED_HOSTS)
 
 if config.APP_ENV == "production":
     _configuration_errors = config.validate_production_config()
@@ -56,6 +59,7 @@ UPLOAD_DIR = BACKEND_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 ALLOWED_EXTENSIONS = {".txt", ".log"}
 MAX_FILE_SIZE = config.AI_MAX_LOG_SIZE_MB * 1024 * 1024
+USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _github_lock = threading.RLock()
 _github_results: dict[str, tuple[float, dict]] = {}
 _github_inflight: dict[str, threading.Event] = {}
@@ -79,6 +83,24 @@ def health_check():
         "provider_health": provider_health(),
     }
 
+def authenticated_user_id(authorization: str | None) -> str:
+    if not config.PROJECT_K_USER_TOKENS:
+        raise HTTPException(status_code=503, detail="User authentication is not configured on this backend.")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="A valid user bearer token is required.")
+    supplied_token = authorization.removeprefix("Bearer ").strip()
+    authenticated_user = None
+    for user_id, expected_token in config.PROJECT_K_USER_TOKENS.items():
+        if secrets.compare_digest(supplied_token, expected_token):
+            authenticated_user = user_id
+    if authenticated_user is None:
+        raise HTTPException(status_code=401, detail="A valid user bearer token is required.")
+    return authenticated_user
+
+@app.get("/api/auth/session")
+def auth_session(authorization: str | None = Header(default=None)):
+    return {"user_id": authenticated_user_id(authorization)}
+
 def _analyze_text(failure_id: str, log_text: str, source: str = "manual") -> dict:
     # Rules, returned matched lines, and any AI call receive the same scrubbed log.
     started = time.perf_counter()
@@ -98,7 +120,8 @@ def _analyze_text(failure_id: str, log_text: str, source: str = "manual") -> dic
     return analysis
 
 @app.post("/api/logs/upload")
-async def upload_log(file: UploadFile = File(...)):
+async def upload_log(file: UploadFile = File(...), authorization: str | None = Header(default=None)):
+    user_id = authenticated_user_id(authorization)
     extension = Path(file.filename or "").suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Only .txt and .log files are allowed.")
@@ -113,7 +136,7 @@ async def upload_log(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="The log file must contain valid UTF-8 text.")
     failure_id = str(uuid4())
     try:
-        stored_name = get_log_storage(UPLOAD_DIR).save_log(failure_id, log_text, extension)
+        stored_name = get_log_storage(UPLOAD_DIR).save_log(failure_id, log_text, extension, user_id=user_id)
     except LogStorageError:
         record_request_error()
         raise HTTPException(status_code=503, detail="The log could not be stored. Please retry shortly.") from None
@@ -123,11 +146,12 @@ async def upload_log(file: UploadFile = File(...)):
             "storage": "s3" if stored_name.startswith("raw-logs/") else "local"}
 
 @app.post("/api/logs/{failure_id}/analyze")
-def analyze_uploaded_log(failure_id: str):
+def analyze_uploaded_log(failure_id: str, authorization: str | None = Header(default=None)):
+    user_id = authenticated_user_id(authorization)
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", failure_id):
         raise HTTPException(status_code=400, detail="Invalid failure ID.")
     try:
-        log_text = get_log_storage(UPLOAD_DIR).get_log(failure_id)
+        log_text = get_log_storage(UPLOAD_DIR).get_log(failure_id, user_id=user_id)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Log file not found.") from None
     except LogStorageError:

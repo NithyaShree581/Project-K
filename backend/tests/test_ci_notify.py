@@ -65,7 +65,9 @@ def test_workflow_notifies_only_on_failure_and_callback_cannot_change_job_result
     assert notify_step["continue-on-error"] == "true"
     assert "${{ secrets.PROJECT_K_INGEST_TOKEN }}" in notify_step["env"]["PROJECT_K_INGEST_TOKEN"]
     assert "${{ vars.PROJECT_K_API_URL }}" in notify_step["env"]["PROJECT_K_API_URL"]
-    assert "npm --prefix frontend ci" in "\n".join(step.get("run", "") for step in steps)
+    build_script = "\n".join(step.get("run", "") for step in steps)
+    assert "npm --prefix frontend ci" in build_script
+    assert "env PYTHONPATH=backend python -m pytest -q backend/tests" in build_script
 
 
 def test_payload_contains_required_workflow_metadata_and_redacts_secrets():
