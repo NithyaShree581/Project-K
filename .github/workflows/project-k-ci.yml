@@ -1,0 +1,122 @@
+name: Project K CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      force_failure:
+        description: Add an intentional failing command to test Project K ingestion
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Prepare captured command log
+        shell: bash
+        run: |
+          : > "$RUNNER_TEMP/project-k-pipeline.log"
+
+      - name: Build Python backend
+        shell: bash
+        run: |
+          set +e
+          python -m compileall -q backend/app 2>&1 | tee -a "$RUNNER_TEMP/project-k-pipeline.log"
+          result=${PIPESTATUS[0]}
+          exit "$result"
+
+      - name: Install dependencies and run backend tests
+        shell: bash
+        run: |
+          set +e
+          python -m pip install -r backend/requirements.txt 2>&1 | tee -a "$RUNNER_TEMP/project-k-pipeline.log"
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then exit "$result"; fi
+          python -m pytest -q backend/tests 2>&1 | tee -a "$RUNNER_TEMP/project-k-pipeline.log"
+          result=${PIPESTATUS[0]}
+          exit "$result"
+
+      - name: Optional ingestion demonstration failure
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.force_failure }}
+        shell: bash
+        run: |
+          echo 'INTENTIONAL DEMO FAILURE: this branch was requested from workflow_dispatch.' | tee -a "$RUNNER_TEMP/project-k-pipeline.log"
+          exit 1
+
+      - name: Submit selected failure output to Project K
+        if: ${{ failure() }}
+        continue-on-error: true
+        env:
+          PROJECT_K_API_URL: ${{ vars.PROJECT_K_API_URL }}
+          PROJECT_K_INGEST_TOKEN: ${{ secrets.PROJECT_K_INGEST_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message || github.event.pull_request.title || '' }}
+          JOB_NAME: ${{ github.job }}
+          EVENT_TYPE: ${{ github.event_name }}
+          REPOSITORY_URL: ${{ github.server_url }}
+          PIPELINE_LOG_PATH: ${{ runner.temp }}/project-k-pipeline.log
+        shell: bash
+        run: |
+          if [ -z "$PROJECT_K_API_URL" ] || [ -z "$PROJECT_K_INGEST_TOKEN" ]; then
+            echo 'Project K notification skipped: set repository variable PROJECT_K_API_URL and secret PROJECT_K_INGEST_TOKEN.'
+            exit 0
+          fi
+          case "$PROJECT_K_API_URL" in
+            https://*) ;;
+            *) echo 'Project K notification skipped: PROJECT_K_API_URL must use HTTPS.'; exit 0 ;;
+          esac
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          path = Path(os.environ['PIPELINE_LOG_PATH'])
+          text = path.read_text(encoding='utf-8', errors='replace') if path.exists() else 'The failed job did not create captured command output.'
+          raw_log = text.encode('utf-8', errors='replace')
+          if len(raw_log) > 4_000_000:
+              text = raw_log[:500_000].decode('utf-8', errors='ignore') + '\n...[captured command output truncated; final output follows]...\n' + raw_log[-2_000_000:].decode('utf-8', errors='ignore')
+          data = {
+              'log_text': text,
+              'repository': os.environ['REPOSITORY'],
+              'workflow_name': os.environ['WORKFLOW_NAME'],
+              'workflow_run_id': os.environ['WORKFLOW_RUN_ID'],
+              'run_number': int(os.environ['RUN_NUMBER']),
+              'run_attempt': int(os.environ['RUN_ATTEMPT']),
+              'branch': os.environ['BRANCH_NAME'],
+              'commit_sha': os.environ['COMMIT_SHA'],
+              'commit_message': os.environ.get('COMMIT_MESSAGE', ''),
+              'job_name': os.environ['JOB_NAME'],
+              'workflow_status': 'failure',
+              'event_type': os.environ['EVENT_TYPE'],
+              'timestamp': datetime.now(timezone.utc).isoformat(),
+          }
+          Path(os.environ['RUNNER_TEMP'], 'project-k-payload.json').write_text(json.dumps(data), encoding='utf-8')
+          PY
+          curl --silent --show-error --fail-with-body --max-time 100 \
+            --output /dev/null --write-out 'Project K returned HTTP %{http_code}\n' \
+            --request POST "$PROJECT_K_API_URL/api/github/workflow-failure" \
+            --header "Authorization: Bearer $PROJECT_K_INGEST_TOKEN" \
+            --header 'Content-Type: application/json' \
+            --data-binary "@$RUNNER_TEMP/project-k-payload.json"

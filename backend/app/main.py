@@ -1,14 +1,20 @@
 import logging
 import re
+import secrets
+import threading
+import time
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Header
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import config
 from app.analyzer import analyze_log
-from app.ai_orchestrator import analyze_with_ai
+from app.ai_orchestrator import analyze_with_ai, provider_health
+from app.redaction import redact_secrets
+from app.schemas import GitHubWorkflowFailure
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("project_k.api")
@@ -17,11 +23,25 @@ app = FastAPI(title="Project K API", description="AI-powered CI/CD Pipeline Fail
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
+@app.middleware("http")
+async def reject_oversized_github_request(request, call_next):
+    if request.url.path == "/api/github/workflow-failure":
+        try:
+            declared_size = int(request.headers.get("content-length", "0"))
+        except ValueError:
+            declared_size = 0
+        if declared_size > MAX_FILE_SIZE + 64 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Workflow request exceeds the configured log size limit."})
+    return await call_next(request)
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 UPLOAD_DIR = BACKEND_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 ALLOWED_EXTENSIONS = {".txt", ".log"}
 MAX_FILE_SIZE = config.AI_MAX_LOG_SIZE_MB * 1024 * 1024
+_github_lock = threading.RLock()
+_github_results: dict[str, tuple[float, dict]] = {}
+_github_inflight: dict[str, threading.Event] = {}
 
 @app.get("/")
 def home():
@@ -29,7 +49,32 @@ def home():
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "max_upload_size_mb": config.AI_MAX_LOG_SIZE_MB,
+        "ai_providers": [
+            {"provider": "gemini", "enabled": config.AI_ENABLE_GEMINI,
+             "configured": bool(config.GEMINI_API_KEY),
+             "models": [config.GEMINI_PRIMARY_MODEL, config.GEMINI_FALLBACK_MODEL]},
+            {"provider": "groq", "enabled": config.AI_ENABLE_GROQ,
+             "configured": bool(config.GROQ_API_KEY), "models": [config.GROQ_MODEL]},
+        ],
+        "provider_health": provider_health(),
+    }
+
+def _analyze_text(failure_id: str, log_text: str) -> dict:
+    # Rules, returned matched lines, and any AI call receive the same scrubbed log.
+    safe_log = redact_secrets(log_text)
+    rule_result = analyze_log(safe_log)
+    if rule_result.get("status") != "analysis_completed":
+        raise HTTPException(status_code=400, detail=rule_result.get("message", "Analysis failed."))
+    if rule_result.get("sufficient"):
+        analysis = {key: value for key, value in rule_result.items() if key not in {"status", "sufficient"}}
+        analysis.update({"failure_id": failure_id, "analysis_completed": True, "provider": None,
+                         "model": None, "attempts": []})
+        logger.info("Rule-based analysis completed failure_id=%s category=%s", failure_id, analysis["failure_category"])
+        return analysis
+    return analyze_with_ai(failure_id, safe_log, rule_result.get("matched_lines", []))
 
 @app.post("/api/logs/upload")
 async def upload_log(file: UploadFile = File(...)):
@@ -65,14 +110,92 @@ def analyze_uploaded_log(failure_id: str):
         logger.exception("Unable to read uploaded log failure_id=%s", failure_id)
         raise HTTPException(status_code=500, detail="Unable to read the uploaded log.")
     logger.info("Analysis requested failure_id=%s", failure_id)
-    rule_result = analyze_log(log_text)
-    if rule_result.get("status") != "analysis_completed":
-        raise HTTPException(status_code=400, detail=rule_result.get("message", "Analysis failed."))
-    if rule_result.get("sufficient"):
-        analysis = {key: value for key, value in rule_result.items() if key not in {"status", "sufficient"}}
-        analysis.update({"failure_id": failure_id, "analysis_completed": True, "provider": None,
-                         "model": None, "attempts": []})
-        logger.info("Rule-based analysis completed failure_id=%s category=%s", failure_id, analysis["failure_category"])
-    else:
-        analysis = analyze_with_ai(failure_id, log_text, rule_result.get("matched_lines", []))
+    analysis = _analyze_text(failure_id, log_text)
     return {"failure_id": failure_id, "filename": file_path.name, "analysis": analysis}
+
+def _prune_github_results(now: float) -> None:
+    for key, (expires_at, _) in list(_github_results.items()):
+        if expires_at <= now:
+            _github_results.pop(key, None)
+
+@app.post("/api/github/workflow-failure")
+def ingest_github_failure(payload: GitHubWorkflowFailure, authorization: str | None = Header(default=None)):
+    configured_token = config.PROJECT_K_INGEST_TOKEN
+    if not configured_token:
+        raise HTTPException(status_code=503, detail="GitHub ingestion is not configured on this backend.")
+    supplied_token = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    if not authorization or not authorization.startswith("Bearer ") or not secrets.compare_digest(supplied_token, configured_token):
+        raise HTTPException(status_code=401, detail="Invalid GitHub ingestion credentials.")
+
+    log_bytes = payload.log_text.encode("utf-8")
+    if not log_bytes.strip():
+        raise HTTPException(status_code=400, detail="Workflow log content cannot be empty.")
+    if len(log_bytes) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail=f"Workflow log cannot exceed {config.AI_MAX_LOG_SIZE_MB} MB.")
+
+    owner, repository_name = payload.repository.split("/", 1)
+    run_key = ":".join((payload.repository.lower(), payload.workflow_run_id,
+                        str(payload.run_attempt), payload.job_name.lower()))
+    now = time.monotonic()
+    with _github_lock:
+        _prune_github_results(now)
+        cached = _github_results.get(run_key)
+        event = _github_inflight.get(run_key)
+        is_owner = event is None
+        if is_owner:
+            event = threading.Event()
+            _github_inflight[run_key] = event
+    if not is_owner:
+        event.wait(config.AI_REQUEST_TIMEOUT * 3 + 5)
+        with _github_lock:
+            cached = _github_results.get(run_key)
+            if cached:
+                return {**cached[1], "duplicate": True}
+        raise HTTPException(status_code=503, detail="A matching workflow analysis is still processing. Retry shortly.")
+    if cached:
+        with _github_lock:
+            _github_inflight.pop(run_key, None)
+            event.set()
+        return {**cached[1], "duplicate": True}
+
+    failure_id = str(uuid4())
+    workflow_url = f"https://github.com/{owner}/{repository_name}/actions/runs/{payload.workflow_run_id}"
+    metadata = {
+        "repository": payload.repository,
+        "workflow_name": payload.workflow_name,
+        "workflow_run_id": payload.workflow_run_id,
+        "run_number": payload.run_number,
+        "run_attempt": payload.run_attempt,
+        "branch": payload.branch,
+        "commit_sha": payload.commit_sha,
+        "commit_message": redact_secrets(payload.commit_message),
+        "job_name": payload.job_name,
+        "workflow_url": workflow_url,
+        "workflow_status": payload.workflow_status,
+        "event_type": payload.event_type,
+        "timestamp": payload.timestamp.isoformat(),
+    }
+    try:
+        logger.info("GitHub Actions failure received failure_id=%s repository=%s run_id=%s", failure_id, payload.repository, payload.workflow_run_id)
+        analysis = _analyze_text(failure_id, payload.log_text)
+        result = {"failure_id": failure_id, "source": "github_actions", "metadata": metadata,
+                  "analysis": analysis, "duplicate": False}
+        with _github_lock:
+            _prune_github_results(time.monotonic())
+            _github_results[run_key] = (time.monotonic() + config.GITHUB_SESSION_TTL, result)
+            while len(_github_results) > 50:
+                _github_results.pop(next(iter(_github_results)))
+        return result
+    finally:
+        with _github_lock:
+            _github_inflight.pop(run_key, None)
+            event.set()
+
+@app.get("/api/github/workflow-failures")
+def recent_github_failures():
+    """Return short-lived workflow summaries for the dashboard; no raw logs are retained."""
+    with _github_lock:
+        _prune_github_results(time.monotonic())
+        items = [value[1] for value in reversed(list(_github_results.values()))]
+        items = items[:25]
+    return {"items": items, "storage": "in_memory_temporary", "ttl_seconds": config.GITHUB_SESSION_TTL}
