@@ -1,8 +1,10 @@
 import logging
+import json
 import re
 import secrets
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,13 +17,29 @@ from app.analyzer import analyze_log
 from app.ai_orchestrator import analyze_with_ai, provider_health
 from app.redaction import redact_secrets
 from app.schemas import GitHubWorkflowFailure
+from app.storage import LogStorageError, get_log_storage
+from app.observability import record_analysis, record_request_error
+from app.notifications import notify_pipeline_failure
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+class SafeJsonFormatter(logging.Formatter):
+    def format(self, record):
+        return json.dumps({"timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+                           "level": record.levelname, "logger": record.name,
+                           "message": record.getMessage()}, ensure_ascii=False)
+
+_handler = logging.StreamHandler()
+_handler.setFormatter(SafeJsonFormatter())
+logging.basicConfig(level=logging.INFO, handlers=[_handler], force=True)
 logger = logging.getLogger("project_k.api")
 
 app = FastAPI(title="Project K API", description="AI-powered CI/CD Pipeline Failure Analyzer", version="2.0.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ALLOWED_ORIGINS,
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+if config.APP_ENV == "production":
+    _configuration_errors = config.validate_production_config()
+    if _configuration_errors:
+        raise RuntimeError("Invalid production configuration: " + " ".join(_configuration_errors))
 
 @app.middleware("http")
 async def reject_oversized_github_request(request, call_next):
@@ -62,19 +80,23 @@ def health_check():
         "provider_health": provider_health(),
     }
 
-def _analyze_text(failure_id: str, log_text: str) -> dict:
+def _analyze_text(failure_id: str, log_text: str, source: str = "manual") -> dict:
     # Rules, returned matched lines, and any AI call receive the same scrubbed log.
+    started = time.perf_counter()
     safe_log = redact_secrets(log_text)
     rule_result = analyze_log(safe_log)
     if rule_result.get("status") != "analysis_completed":
+        record_request_error()
         raise HTTPException(status_code=400, detail=rule_result.get("message", "Analysis failed."))
     if rule_result.get("sufficient"):
         analysis = {key: value for key, value in rule_result.items() if key not in {"status", "sufficient"}}
         analysis.update({"failure_id": failure_id, "analysis_completed": True, "provider": None,
                          "model": None, "attempts": []})
         logger.info("Rule-based analysis completed failure_id=%s category=%s", failure_id, analysis["failure_category"])
-        return analysis
-    return analyze_with_ai(failure_id, safe_log, rule_result.get("matched_lines", []))
+    else:
+        analysis = analyze_with_ai(failure_id, safe_log, rule_result.get("matched_lines", []))
+    record_analysis(analysis, round((time.perf_counter() - started) * 1000), source)
+    return analysis
 
 @app.post("/api/logs/upload")
 async def upload_log(file: UploadFile = File(...)):
@@ -91,27 +113,30 @@ async def upload_log(file: UploadFile = File(...)):
     except UnicodeDecodeError:
         raise HTTPException(status_code=400, detail="The log file must contain valid UTF-8 text.")
     failure_id = str(uuid4())
-    (UPLOAD_DIR / f"{failure_id}{extension}").write_text(log_text, encoding="utf-8")
+    try:
+        stored_name = get_log_storage(UPLOAD_DIR).save_log(failure_id, log_text, extension)
+    except LogStorageError:
+        record_request_error()
+        raise HTTPException(status_code=503, detail="The log could not be stored. Please retry shortly.") from None
     logger.info("Pipeline log uploaded failure_id=%s bytes=%d", failure_id, len(content))
     return {"message": "Log uploaded successfully", "failure_id": failure_id,
-            "original_filename": Path(file.filename or "pipeline.log").name, "status": "uploaded"}
+            "original_filename": Path(file.filename or "pipeline.log").name, "status": "uploaded",
+            "storage": "s3" if stored_name.startswith("raw-logs/") else "local"}
 
 @app.post("/api/logs/{failure_id}/analyze")
 def analyze_uploaded_log(failure_id: str):
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", failure_id):
         raise HTTPException(status_code=400, detail="Invalid failure ID.")
-    matches = [path for suffix in ALLOWED_EXTENSIONS if (path := UPLOAD_DIR / f"{failure_id}{suffix}").is_file()]
-    if not matches:
-        raise HTTPException(status_code=404, detail="Log file not found.")
-    file_path = matches[0]
     try:
-        log_text = file_path.read_text(encoding="utf-8")
-    except OSError:
-        logger.exception("Unable to read uploaded log failure_id=%s", failure_id)
-        raise HTTPException(status_code=500, detail="Unable to read the uploaded log.")
+        log_text = get_log_storage(UPLOAD_DIR).get_log(failure_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Log file not found.") from None
+    except LogStorageError:
+        record_request_error()
+        raise HTTPException(status_code=503, detail="The stored log is temporarily unavailable.") from None
     logger.info("Analysis requested failure_id=%s", failure_id)
-    analysis = _analyze_text(failure_id, log_text)
-    return {"failure_id": failure_id, "filename": file_path.name, "analysis": analysis}
+    analysis = _analyze_text(failure_id, log_text, source="manual")
+    return {"failure_id": failure_id, "filename": f"{failure_id}.log", "analysis": analysis}
 
 def _prune_github_results(now: float) -> None:
     for key, (expires_at, _) in list(_github_results.items()):
@@ -177,14 +202,21 @@ def ingest_github_failure(payload: GitHubWorkflowFailure, authorization: str | N
     }
     try:
         logger.info("GitHub Actions failure received failure_id=%s repository=%s run_id=%s", failure_id, payload.repository, payload.workflow_run_id)
-        analysis = _analyze_text(failure_id, payload.log_text)
+        try:
+            stored_name = get_log_storage(UPLOAD_DIR).save_log(failure_id, payload.log_text, ".log")
+        except LogStorageError:
+            record_request_error()
+            raise HTTPException(status_code=503, detail="The workflow log could not be stored. Retry shortly.") from None
+        analysis = _analyze_text(failure_id, payload.log_text, "github_actions")
         result = {"failure_id": failure_id, "source": "github_actions", "metadata": metadata,
-                  "analysis": analysis, "duplicate": False}
+                  "analysis": analysis, "duplicate": False,
+                  "raw_log_storage": "s3" if stored_name.startswith("raw-logs/") else "local"}
         with _github_lock:
             _prune_github_results(time.monotonic())
             _github_results[run_key] = (time.monotonic() + config.GITHUB_SESSION_TTL, result)
             while len(_github_results) > 50:
                 _github_results.pop(next(iter(_github_results)))
+        notify_pipeline_failure(metadata, analysis)
         return result
     finally:
         with _github_lock:

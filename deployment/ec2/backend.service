@@ -1,0 +1,25 @@
+[Unit]
+Description=Project K FastAPI backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=projectk
+Group=projectk
+SupplementaryGroups=cwagent
+WorkingDirectory=/opt/project-k/backend
+EnvironmentFile=/etc/project-k/project-k.env
+ExecStart=/opt/project-k/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/var/log/project-k/application.log
+StandardError=append:/var/log/project-k/application.log
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/project-k
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -161,6 +161,7 @@ def _run(failure_id: str, log_text: str, matched_lines: list[str]) -> dict:
                 latency = int((time.monotonic()-started)*1000)
                 attempts.append({"provider": provider.name, "model": provider.model, "outcome": "success", "latency_ms": latency})
                 normalized["attempts"] = attempts
+                normalized["token_usage"] = token_usage if isinstance(token_usage, int) and token_usage >= 0 else None
                 _mark(f"{provider.name}:{provider.model}", True, False)
                 logger.info("AI analysis completed failure_id=%s provider=%s model=%s latency_ms=%s token_usage=%s", failure_id, provider.name, provider.model, latency, token_usage)
                 return normalized

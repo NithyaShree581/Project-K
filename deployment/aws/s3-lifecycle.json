@@ -1,0 +1,3 @@
+{
+  "Rules": [{ "ID": "ExpireRawLogsAfter30Days", "Status": "Enabled", "Filter": { "Prefix": "raw-logs/" }, "Expiration": { "Days": 30 } }]
+}

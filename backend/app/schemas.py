@@ -21,6 +21,7 @@ class AnalysisResponse(BaseModel):
     analysis_source: str
     provider: str | None = None
     model: str | None = None
+    token_usage: int | None = Field(default=None, ge=0)
     attempts: list[Attempt] = Field(default_factory=list)
     matched_lines: list[str] = Field(default_factory=list)
 

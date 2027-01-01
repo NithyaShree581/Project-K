@@ -105,9 +105,9 @@ def test_github_duplicate_run_uses_cached_result(monkeypatch):
     client = github_client(monkeypatch)
     calls = {"count": 0}
     original = main._analyze_text
-    def counted(failure_id, log_text):
+    def counted(failure_id, log_text, source="manual"):
         calls["count"] += 1
-        return original(failure_id, log_text)
+        return original(failure_id, log_text, source)
     monkeypatch.setattr(main, "_analyze_text", counted)
     headers = {"Authorization": "Bearer local-ingest-test-token"}
     first = client.post("/api/github/workflow-failure", json=github_payload("720002"), headers=headers)
