@@ -66,7 +66,7 @@ function mockVscode({ apiUrl = 'http://127.0.0.1:8000', editor = { document: { f
 test('allows local HTTP and requires HTTPS for remote backends', () => {
   assert.equal(normalizeBackendUrl('http://127.0.0.1:8000/'), 'http://127.0.0.1:8000')
   assert.equal(normalizeBackendUrl('https://project-k.example/'), 'https://project-k.example')
-  assert.throws(() => normalizeBackendUrl('http://3.107.85.163'), error => error.code === 'insecure_remote')
+  assert.throws(() => normalizeBackendUrl('http://project-k.example'), error => error.code === 'insecure_remote')
 })
 
 test('uploads and analyzes through the shared API with a SecretStorage token', async () => {
@@ -167,6 +167,6 @@ test('uses a stored token for HTTPS requests without exposing it in results', as
 
 test('blocks logs and tokens from being sent to the current public HTTP backend', async () => {
   let called = false
-  await assert.rejects(runAnalysis({ text: 'private log', filename: 'ci.log', backendUrl: 'http://3.107.85.163', token: 'secret-token', fetchImpl: async () => { called = true } }), error => error instanceof ProjectKError && error.code === 'insecure_remote')
+  await assert.rejects(runAnalysis({ text: 'private log', filename: 'ci.log', backendUrl: 'http://project-k.example', token: 'secret-token', fetchImpl: async () => { called = true } }), error => error instanceof ProjectKError && error.code === 'insecure_remote')
   assert.equal(called, false)
 })

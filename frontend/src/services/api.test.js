@@ -63,7 +63,7 @@ test('invalid upload is rejected before network calls', async () => {
 })
 
 test('blocks sensitive log uploads to remote HTTP backends', () => {
-  assert.match(secureUploadTransportError('', 'http://3.107.85.163/'), /require HTTPS/)
+  assert.match(secureUploadTransportError('', 'http://project-k.example/'), /require HTTPS/)
   assert.equal(secureUploadTransportError('http://127.0.0.1:8000', 'http://localhost:5173/'), '')
   assert.equal(secureUploadTransportError('https://api.example.test', 'https://dashboard.example.test/'), '')
 })

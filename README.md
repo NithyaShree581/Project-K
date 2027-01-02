@@ -57,7 +57,7 @@ npm run dev
 
 The default API address is `http://127.0.0.1:8000`. Set `VITE_API_URL` before starting Vite to use a different backend origin. The same value is bundled into the frontend, so it must never contain a credential.
 
-The dashboard blocks log uploads unless the backend is HTTPS or loopback. The deployed `http://3.107.85.163` endpoint is not suitable for sending pipeline logs; configure HTTPS with a domain before using it for uploads.
+The dashboard blocks log uploads unless the backend is HTTPS or loopback. The current public HTTP dashboard is static only: NGINX rejects `/api/` and `/health` until HTTPS is configured. See the dated deployment snapshot for the observed public IP; verify it again before configuring DNS.
 
 ### VS Code extension
 
@@ -140,9 +140,9 @@ No cookies are used. Production CORS should list only the dashboard origin, prod
 
 ## HTTPS deployment readiness
 
-The initial NGINX HTTP site is for setup only. The TLS template and Certbot procedure, including HTTP-to-HTTPS redirects, exact CORS and host settings, renewal check, and the domain value you must supply, are in [deployment/README.md](deployment/README.md). No domain is assumed. Remote clients reject insecure HTTP for log uploads. Do not send logs to the existing public HTTP address. EC2 is intentionally left stopped during local development; no AWS resources were changed.
+The initial NGINX HTTP site serves the static dashboard and ACME challenge but rejects API and health routes. The TLS template and Certbot procedure, including HTTP-to-HTTPS redirects, exact CORS and host settings, renewal check, and the domain value you must supply, are in [deployment/README.md](deployment/README.md). No domain is assumed. Remote clients reject insecure HTTP for log uploads. EC2 is running; the dated deployment snapshot records the observed address and current AWS state.
 
-The deployment files describe one EC2 instance, S3 raw-log storage with a 30-day lifecycle when enabled, CloudWatch logs/metrics, and existing alarm actions. A stopped instance may still leave billable EBS, snapshots, public IPv4/Elastic IP, S3, CloudWatch, or SNS delivery resources. The repository says CPU and analysis-failure alarms target `Project-K-Alerts`, but live alarm/topic state could not be checked without AWS sign-in. See [deployment/README.md](deployment/README.md) for the boundary between checked-in templates and live AWS state.
+The live read-only audit found the CPU and analysis-failure alarms both `OK` and targeting `Project-K-Alerts`; the topic had no subscriptions. The Project K instance role, raw-log bucket protections, CloudWatch retention and SSM connectivity were also checked. No AWS resources were deleted or changed beyond the NGINX HTTP API lockdown. The dated [deployment snapshot](deployment/README.md#live-verification-snapshot-2027-01-02) distinguishes live state from checked-in templates and records cost limitations.
 
 ## Tests
 

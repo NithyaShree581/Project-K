@@ -6,11 +6,23 @@ The repository describes one Ubuntu 24.04 EC2 instance running NGINX and a singl
 
 When enabled, S3 raw logs have a 30-day lifecycle rule. CloudWatch application logs have a 7-day retention configured in the agent file. S3 storage and requests, CloudWatch log ingestion/storage, custom metrics and alarms, SNS deliveries, EBS volumes/snapshots, and a public IPv4 address or Elastic IP can continue to incur charges while an EC2 instance is stopped. A stopped instance does not run the app or CloudWatch agent. Check the AWS billing console for actual resources and current prices before cleanup. The checked-in IAM template and lifecycle file describe intended configuration; they do not prove the live account state.
 
-The repository documentation says the existing CloudWatch CPU and analysis-failure alarms target the `Project-K-Alerts` SNS topic. This turn could not verify the live alarms or topic: the AWS CLI is installed, but its read-only SNS request could not reach the AWS sign-in endpoint. No AWS resource was changed. Inspect live alarm actions and SNS subscriptions in the AWS console before making any cleanup decision. The application does not publish SNS messages itself.
+The live read-only audit found the existing CloudWatch CPU and analysis-failure alarms target the `Project-K-Alerts` SNS topic. The alarm state and subscription count are recorded in the dated snapshot below. No SNS topic, subscription, alarm action, IAM permission, or other AWS resource was changed. The application does not publish SNS messages itself.
+
+## Live verification snapshot (2027-01-02)
+
+The configured AWS CLI profile passed STS identity verification. The specified `i-020d38663e5c26f80` instance was `running` (`t3.small`) in `ap-southeast-2`; its public IP at the time was `3.106.113.20`. Refresh the AWS CLI session and re-read the address before each later deployment. SSM reported the instance `Online`. The attached volume was encrypted 20 GiB `gp3`; the instance profile was `Project-K-EC2-Profile` with role `Project-K-EC2-Role`. That role had the AWS-managed `AmazonSSMManagedInstanceCore` policy and the inline `ProjectKApplicationAccess` policy. The inline policy scoped raw-log reads/writes and listing to the Project K bucket prefix, log delivery to `/project-k/application`, and metric publication to `Project-K/Application` and `Project-K/Host`.
+
+The attached security group allowed inbound TCP 80 and 443 from `0.0.0.0/0` and allowed all outbound traffic. No Elastic IP was associated with the instance, so its public IPv4 can change on stop/start. NGINX and the backend were active, NGINX syntax validation passed, and loopback `/health` returned healthy. The live HTTP site initially proxied API calls. Through SSM, the prior NGINX file was backed up as `/root/project-k-nginx-pre-http-lockdown-20270101T194244Z.conf` and the HTTP API and health locations were set to return 444; NGINX validated and reloaded. Subsequent external and SSM checks returned an empty reply for `POST /api/logs/upload` and `/health`, while the static dashboard root returned HTTP 200. No log or credential was sent in those probes. The effective NGINX config had no TLS listener; the public static page is still HTTP-only and there is no verified certificate or HTTPS application URL. The deployed source checkout was `d92c092`, behind the latest repository commit. Its production environment had no public URL, per-user tokens, GitHub ingestion token, Gemini key, or Groq key configured. The checked-in production config at `d829bed` fails closed without per-user tokens; do not deploy that backend until the token map and required HTTPS host settings are provisioned.
+
+No real domain was found in the checked-in deployment config or the live parameter-name listing. Once you supply a domain you control, configure its A record to the then-current public IP, open inbound TCP 80 and 443 (both are currently allowed by the security group), obtain the Let's Encrypt certificate, and install the HTTPS template. Do not add an AAAA record unless IPv6 is separately configured and verified. A domain can cost money; certificate issuance is free. An HTTPS deployment requires EC2 running and incurs normal instance/network charges while running.
+
+The raw-log bucket `project-k-raw-logs-084767318932-ap-southeast-2` had an enabled 30-day `raw-logs/` expiration rule, AES256 server-side encryption, all four S3 public-access-block flags enabled, and no bucket policy. Bucket versioning was not enabled. The `/project-k/application` CloudWatch log group had 7-day retention and reported zero stored bytes at check time. The `Project-K-Analysis-Failures` and `Project-K-High-CPU` alarms were both `OK` and targeted `Project-K-Alerts`; that topic had no subscriptions at check time. SSM reported no parameters under `/project-k/production`. The volume source snapshot `snap-0a040da7dda469983` was completed, 8 GiB, and owned by the Canonical Ubuntu publisher account rather than the Project K account.
+
+Cost Explorer's `Project=Project-K` tag filter returned `$0.00` for December 2026 and January 1, 2027 at check time. The instance was running, so this is not evidence that the deployment has no cost. The Cost Allocation Tags API denied access to the current role, and the result may reflect billing delay or inactive cost allocation. The running `t3.small` incurs compute charges; the 20 GiB EBS volume, automatically assigned public IPv4, S3 storage/requests, CloudWatch alarms/metrics/log storage, and any SNS delivery incur service-specific charges. The Ubuntu source snapshot is owned by Canonical, not the Project K account. A stopped instance stops compute charges but does not stop charges for attached EBS, public IPv4, S3, CloudWatch, or SNS. Check Cost Explorer/Billing again after data refresh for actual totals.
 
 ## HTTP and HTTPS NGINX configurations
 
-`ec2/project-k-http.conf` is an initial, temporary HTTP site configuration. It includes the ACME webroot location and the API request limiter. `ec2/project-k-https.conf.template` redirects HTTP to HTTPS, serves the dashboard on TLS, proxies API calls to loopback, and applies basic response headers. `ec2/project-k-rate-limit.conf` defines an NGINX per-client API limit of 30 requests per minute with a burst of 10. The app also has a production `APP_ALLOWED_HOSTS` check, and CORS must name the dashboard's exact origin. There are no cookies or browser sessions, so CORS credentials are disabled.
+`ec2/project-k-http.conf` is an initial, temporary HTTP site configuration. It can serve the static dashboard and ACME webroot challenge, but rejects `/api/` and `/health`; it does not proxy log uploads or authentication over HTTP. `ec2/project-k-https.conf.template` redirects domain HTTP to HTTPS, serves the dashboard on TLS, proxies API calls to loopback, and applies basic response headers. `ec2/project-k-rate-limit.conf` defines an NGINX per-client API limit of 30 requests per minute with a burst of 10. The app also has a production `APP_ALLOWED_HOSTS` check, and CORS must name the dashboard's exact origin. There are no cookies or browser sessions, so CORS credentials are disabled.
 
 The TLS template contains `__DOMAIN__` placeholders. No domain is selected in this repository. After you provide and configure a domain that resolves to the instance, apply HTTPS manually during a planned maintenance window:
 
@@ -69,3 +81,27 @@ For live provider calls, configure `GEMINI_API_KEY` and/or `GROQ_API_KEY` in the
 ## Extension packaging
 
 The extension is JavaScript and has no runtime npm dependencies. Tests use Node's built-in test runner. Packaging requires npm/npx and `@vscode/vsce`; the local session where the final checks ran had Node but did not have npm/npx, so VSIX packaging was unavailable. From `vscode-extension/`, run `npx --yes @vscode/vsce package` in an environment with npm/npx installed. The extension is not published to the Marketplace.
+
+## Deployment rollback
+
+Before updating the server, record the currently deployed Git commit and make root-only backups of the runtime backend, static dashboard, NGINX site file, and environment file. Keep those backups outside `/var/www` and preserve restrictive permissions on the environment backup. For example:
+
+```bash
+sudo sh -c 'umask 077; tar -C /opt/project-k -czf /root/project-k-backend-before.tgz backend; tar -C /var/www -czf /root/project-k-dashboard-before.tgz project-k; cp -a /etc/nginx/sites-available/project-k /root/project-k-nginx-before.conf; cp -a /etc/project-k/project-k.env /root/project-k-env-before'
+git -C /opt/project-k-repo rev-parse HEAD
+```
+
+If validation fails, restore the backup artifacts and the recorded NGINX and environment files, then restart and check only the affected services:
+
+```bash
+sudo tar -C /opt/project-k -xzf /root/project-k-backend-before.tgz
+sudo tar -C /var/www -xzf /root/project-k-dashboard-before.tgz
+sudo cp -a /root/project-k-nginx-before.conf /etc/nginx/sites-available/project-k
+sudo cp -a /root/project-k-env-before /etc/project-k/project-k.env
+sudo nginx -t
+sudo systemctl restart project-k
+sudo systemctl reload nginx
+curl -fsS http://127.0.0.1:8000/health
+```
+
+The environment backup contains credentials; do not display, upload, or loosen permissions on it. Remove the backup only through the approved secure cleanup process after the new deployment has been verified. This rollback changes no AWS infrastructure.

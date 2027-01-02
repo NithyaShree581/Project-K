@@ -34,7 +34,10 @@ def test_nginx_deployment_has_tls_redirect_and_api_rate_limit():
     tls_site = (ROOT / "deployment/ec2/project-k-https.conf.template").read_text(encoding="utf-8")
     rate_zone = (ROOT / "deployment/ec2/project-k-rate-limit.conf").read_text(encoding="utf-8")
     installer = (ROOT / "deployment/ec2/install_dependencies.sh").read_text(encoding="utf-8")
-    assert "limit_req zone=project_k_api burst=10 nodelay" in http_site
+    assert "location /.well-known/acme-challenge/" in http_site
+    assert "location /api/ { return 444; }" in http_site
+    assert "return 444" in http_site
+    assert "proxy_pass" not in http_site
     assert "limit_req zone=project_k_api burst=10 nodelay" in tls_site
     assert "rate=30r/m" in rate_zone
     assert "return 301 https://$host$request_uri" in tls_site
